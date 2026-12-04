@@ -1,3 +1,7 @@
+#if UNITY_6000_5_OR_NEWER || UNITY_7000
+#define VFX_DCC_64_BIT_ENTITY_ID
+#endif
+
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -188,6 +192,9 @@ namespace VfxMeshTool.EditorUI
             public string returnAssetPath;
             public string targetGlobalId;
             public int targetInstanceId;
+#if VFX_DCC_64_BIT_ENTITY_ID
+            public ulong targetEntityId;
+#endif
         }
 
         [Serializable]
@@ -239,20 +246,43 @@ namespace VfxMeshTool.EditorUI
 
         private static void SetTarget(Session session, GameObject target)
         {
+#if VFX_DCC_64_BIT_ENTITY_ID
+            session.targetEntityId = target != null ? EntityId.ToULong(target.GetEntityId()) : 0UL;
+            session.targetInstanceId = 0;
+#elif UNITY_6000_3_OR_NEWER
+            // In Unity 6.3 and 6.4, EntityId still fits in the legacy JSON field.
+#pragma warning disable CS0618
+            session.targetInstanceId = target != null ? (int)target.GetEntityId() : 0;
+#pragma warning restore CS0618
+#else
             session.targetInstanceId = target != null ? target.GetInstanceID() : 0;
+#endif
             session.targetGlobalId = target != null ? GlobalObjectId.GetGlobalObjectIdSlow(target).ToString() : "";
         }
 
         private static GameObject ResolveTarget(Session session)
         {
+#if VFX_DCC_64_BIT_ENTITY_ID
+            // Legacy instance IDs lack the data needed to reconstruct a 64-bit EntityId.
+            var entityId = EntityId.FromULong(session.targetEntityId);
+            if (entityId != EntityId.None)
+            {
+                var go = EditorUtility.EntityIdToObject(entityId) as GameObject;
+                if (go != null) return go;
+            }
+#else
             if (session.targetInstanceId != 0)
             {
-                // Unity 6.3 以降は非推奨 (EntityId 版がある) だが、2021.3 まで対応するためこちらを使う
 #pragma warning disable CS0618
+#if UNITY_6000_3_OR_NEWER
+                var go = EditorUtility.EntityIdToObject((EntityId)session.targetInstanceId) as GameObject;
+#else
                 var go = EditorUtility.InstanceIDToObject(session.targetInstanceId) as GameObject;
+#endif
 #pragma warning restore CS0618
                 if (go != null) return go;
             }
+#endif
             GlobalObjectId id;
             if (!string.IsNullOrEmpty(session.targetGlobalId) && GlobalObjectId.TryParse(session.targetGlobalId, out id))
             {
